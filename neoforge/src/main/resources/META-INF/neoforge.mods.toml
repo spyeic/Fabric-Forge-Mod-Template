@@ -1,0 +1,35 @@
+modLoader = "javafml"
+loaderVersion = "[3,]"
+#issueTrackerURL = ""
+license = "${license}"
+
+[[mods]]
+modId = "${modid}"
+version = "${version}"
+displayName = "${name}"
+authors = "${authors}"
+description = "${description}"
+#logoFile = ""
+
+[[mixins]]
+config = "modid-common.mixins.json"
+
+[[mixins]]
+config = "modid.mixins.json"
+
+[[accessTransformers]]
+file = "META-INF/accesstransformer.cfg"
+
+[[dependencies.${modid}]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.11,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${modid}]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.11,1.21.12)"
+ordering = "NONE"
+side = "BOTH"

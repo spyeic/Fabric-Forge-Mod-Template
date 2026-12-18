@@ -1,3 +1,10 @@
 {
-  "package": ""
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.spyeic.modid.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }

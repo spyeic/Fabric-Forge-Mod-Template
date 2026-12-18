@@ -1,40 +1,68 @@
 plugins {
-    id "com.github.johnrengelman.shadow" version "7.1.2"
+    id "com.gradleup.shadow" version "9.6.1"
+    id "net.minecraftforge.gradle" version "7.0.42"
 }
 
-architectury {
-    platformSetupLoomIde()
-    forge()
-}
+minecraft {
+    mappings channel: "official", version: rootProject.minecraft_version
 
-loom {
-    accessWidenerPath = project(":common").loom.accessWidenerPath
+    runs {
+        configureEach {
+            workingDir = layout.projectDirectory.dir("run")
+            systemProperty "eventbus.api.strictRuntimeChecks", "true"
+            systemProperty "forge.enabledGameTestNamespaces", rootProject.archives_base_name
+        }
 
-    forge {
-        convertAccessWideners = true
-        extraAccessWideners.add loom.accessWidenerPath.get().asFile.name
-
-        mixinConfig "modid-common.mixins.json"
-        mixinConfig "modid.mixins.json"
+        register("client") {
+            if (System.getProperty("os.name").toLowerCase().contains("mac")) {
+                jvmArgs "-XstartOnFirstThread"
+            }
+        }
+        register("server") {
+            args "--nogui"
+        }
+        register("gameTestServer")
+        register("data") {
+            workingDir = layout.projectDirectory.dir("run-data")
+            args "--mod", rootProject.archives_base_name, "--all",
+                    "--output", layout.projectDirectory.dir("src/generated/resources"),
+                    "--existing", layout.projectDirectory.dir("src/main/resources")
+        }
     }
+}
+
+repositories {
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = "https://libraries.minecraft.net/"
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup "org.lwjgl" }
+    }
+    mavenCentral()
 }
 
 configurations {
     common
-    shadowCommon // Don't use shadow from the shadow plugin because we don't want IDEA to index this.
+    shadowCommon
     compileClasspath.extendsFrom common
     runtimeClasspath.extendsFrom common
-    developmentForge.extendsFrom common
 }
 
 dependencies {
-    forge "net.minecraftforge:forge:${rootProject.forge_version}"
+    implementation minecraft.dependency("net.minecraftforge:forge:${rootProject.forge_version}")
 
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
-    shadowCommon(project(path: ":common", configuration: "transformProductionForge")) { transitive = false }
+    shadowCommon(project(path: ":common", configuration: "transformProductionForge")) { transitive false }
 }
 
 processResources {
+    dependsOn "generateAccessTransformer"
     inputs.properties project.replaceMap
 
     filesMatching(["META-INF/mods.toml", "pack.mcmeta"]) {
@@ -42,27 +70,70 @@ processResources {
     }
 }
 
+def accessWidenerFile = project(":common").file("src/main/resources/modid.accesswidener")
+def accessTransformerFile = layout.projectDirectory.file("src/main/resources/META-INF/accesstransformer.cfg")
+def generateAccessTransformer = tasks.register("generateAccessTransformer") {
+    inputs.file accessWidenerFile
+    outputs.file accessTransformerFile
+
+    doLast {
+        def transformedLines = []
+
+        accessWidenerFile.eachLine { rawLine ->
+            def line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("accessWidener")) {
+                return
+            }
+
+            def tokens = line.split(/\s+/)
+            def action = tokens[0].replaceFirst(/^transitive-/, "")
+            def access = action == "accessible" ? "public" : "public-f"
+            def owner = tokens[2].replace("/", ".")
+
+            switch (tokens[1]) {
+                case "class":
+                    transformedLines.add("${access} ${owner}")
+                    break
+                case "method":
+                    transformedLines.add("${access} ${owner} ${tokens[3]}${tokens[4]}")
+                    break
+                case "field":
+                    transformedLines.add("${access} ${owner} ${tokens[3]}")
+                    break
+                default:
+                    throw new GradleException("Unknown access widener entry: ${line}")
+            }
+        }
+
+        def output = accessTransformerFile.asFile
+        output.parentFile.mkdirs()
+        output.text = transformedLines.join("\n") + "\n"
+    }
+}
+
+minecraft.accessTransformer.from generateAccessTransformer
+
 shadowJar {
     exclude "fabric.mod.json"
     exclude "architectury.common.json"
+    exclude "*.accesswidener"
 
     configurations = [project.configurations.shadowCommon]
-    classifier "dev-shadow"
-}
+    archiveClassifier = null
+    dependsOn generateAccessTransformer
 
-remapJar {
-    input.set shadowJar.archiveFile
-    dependsOn shadowJar
-    classifier null
+    manifest {
+        attributes "MixinConfigs": "modid-common.mixins.json,modid.mixins.json"
+    }
 }
 
 jar {
-    classifier "dev"
+    archiveClassifier = "dev"
 }
 
 sourcesJar {
     def commonSources = project(":common").sourcesJar
-    dependsOn commonSources
+    dependsOn commonSources, generateAccessTransformer
     from commonSources.archiveFile.map { zipTree(it) }
 }
 
@@ -76,12 +147,11 @@ publishing {
     publications {
         mavenForge(MavenPublication) {
             artifactId = rootProject.archives_base_name + "-" + project.name
-            from components.java
+            artifact shadowJar
+            artifact sourcesJar
         }
     }
 
-    // See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
     repositories {
-        // Add repositories to publish to here.
     }
 }
